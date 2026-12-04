@@ -17,7 +17,7 @@ h2{margin:0 0 12px;font-size:21px}.statusrow{display:flex;gap:12px;align-items:c
 .notice{padding:14px;border-radius:16px;background:var(--mint);line-height:1.45}
 .warn{background:#fff1d6}
 button{border:0;border-radius:14px;padding:12px 16px;font:inherit;font-weight:700;background:#7354a5;color:white}
-button:disabled{opacity:.5}.chatbox{height:260px;overflow:auto;background:#fbf9ff;border:2px solid #eee5fa;border-radius:15px;padding:12px;margin:12px 0}.chatbox p{padding:8px 10px;background:#f0eaff;border-radius:12px;overflow-wrap:anywhere}.chatbox p:nth-child(even){background:#e8f8f0}form{margin-top:14px}
+button:disabled{opacity:.5}.chatbox{height:260px;overflow:auto;background:#fbf9ff;border:2px solid #eee5fa;border-radius:15px;padding:12px;margin:12px 0}.chatbox p{padding:8px 10px;background:#f0eaff;border-radius:12px;overflow-wrap:anywhere}.chatbox p:nth-child(even){background:#e8f8f0}.chatbox p{touch-action:pan-y;user-select:none}.chatbox p.pinned{outline:2px solid #d4a62e}.message-menu{display:none;gap:8px;flex-wrap:wrap;padding:12px;background:#f7f1ff;border-radius:16px;margin:-2px 0 12px}.message-menu.open{display:flex}.message-menu button{font-size:14px;padding:10px 12px}.message-menu button.danger{background:#a34464}form{margin-top:14px}
 input{width:100%;padding:13px;border:2px solid #e6dafa;border-radius:13px;font:inherit;margin:6px 0 12px}
 .small{font-size:13px;opacity:.72}
 footer{text-align:center;padding:0 16px 28px;opacity:.7;font-size:13px}
@@ -58,6 +58,13 @@ footer{text-align:center;padding:0 16px 28px;opacity:.7;font-size:13px}
 </div>
 <p id="status" class="small" role="status">Пока не подключено.</p>
 <div id="messages" class="chatbox" aria-live="polite"><p class="small" data-placeholder="yes">Здесь появятся сообщения из комнаты.</p></div>
+<div id="messageMenu" class="message-menu" aria-label="Действия с сообщением">
+<button id="downloadMessage" type="button">Скачать</button>
+<button id="deleteMessage" type="button" class="danger">Удалить у меня</button>
+<button id="pinMessage" type="button">Закрепить у меня</button>
+<button id="banMessageUser" type="button" class="danger">Забанить пользователя</button>
+<button id="closeMessageMenu" type="button">Закрыть</button>
+</div>
 <form id="sendForm">
 <label for="message">Сообщение</label>
 <input id="message" maxlength="500" autocomplete="off" placeholder="Напиши короткое тестовое сообщение…" disabled>
@@ -79,10 +86,28 @@ const messageInput=document.getElementById('message');
 const sendButton=document.getElementById('send');
 try{nicknameInput.value=localStorage.getItem('catChatNickname')||''}catch(e){}
 nicknameInput.addEventListener('input',()=>{try{localStorage.setItem('catChatNickname',nicknameInput.value.slice(0,24))}catch(e){}});
-let stream=null, activeRoom='';
+let stream=null, activeRoom='', selectedMessage=null, holdTimer=null;
 const seenIds=new Set();
+const menu=document.getElementById('messageMenu');
+const downloadButton=document.getElementById('downloadMessage');
+const deleteButton=document.getElementById('deleteMessage');
+const pinButton=document.getElementById('pinMessage');
+const banButton=document.getElementById('banMessageUser');
 function setStatus(text){status.textContent=text}
 function validRoom(value){return /^[a-f0-9]{32,64}$/i.test(value)}
+function roomList(kind){
+ try{return JSON.parse(localStorage.getItem('catChat_'+kind+'_'+activeRoom)||'[]')}catch(e){return []}
+}
+function saveRoomList(kind,list){
+ try{localStorage.setItem('catChat_'+kind+'_'+activeRoom,JSON.stringify(list))}catch(e){}
+}
+function closeMenu(){menu.classList.remove('open');selectedMessage=null}
+function openMenu(p){
+ selectedMessage=p;
+ const pins=roomList('pins');
+ pinButton.textContent=pins.includes(p.dataset.messageId)?'Открепить у меня':'Закрепить у меня';
+ menu.classList.add('open');
+}
 function addMessage(item){
  if(!item||item.event!=='message'||typeof item.message!=='string')return;
  if(item.id&&seenIds.has(item.id))return;
@@ -90,15 +115,29 @@ function addMessage(item){
  let payload;
  try{payload=JSON.parse(item.message)}catch(e){payload={name:'Участник',text:item.message}}
  if(!payload||typeof payload.text!=='string')return;
+ const sender=(typeof payload.name==='string'&&payload.name.trim()?payload.name.trim():'Участник');
+ if(roomList('bans').includes(sender))return;
+ const id=String(item.id||('local-'+Date.now()+'-'+Math.random()));
+ if(roomList('deleted').includes(id))return;
  const p=document.createElement('p');
+ p.dataset.messageId=id;p.dataset.sender=sender;p.dataset.messageText=payload.text;
  const time=document.createElement('span');
  time.className='small';
  time.textContent=new Date((item.time||Date.now()/1000)*1000).toLocaleTimeString();
  const author=document.createElement('strong');
- author.textContent=(typeof payload.name==='string'&&payload.name.trim()?payload.name.trim():'Участник')+': ';
+ author.textContent=sender+': ';
  const body=document.createElement('span');
  body.textContent=payload.text;
  p.append(time,document.createElement('br'),author,body);
+ if(roomList('pins').includes(id)){p.classList.add('pinned');p.title='Закреплено у тебя';}
+ let holdStarted=0;
+ p.addEventListener('pointerdown',()=>{
+  holdStarted=Date.now();
+  clearTimeout(holdTimer);
+  holdTimer=setTimeout(()=>openMenu(p),550);
+ });
+ ['pointerup','pointerleave','pointercancel'].forEach(type=>p.addEventListener(type,()=>clearTimeout(holdTimer)));
+ p.addEventListener('contextmenu',event=>{event.preventDefault();openMenu(p)});
  const placeholder=messages.querySelector('[data-placeholder="yes"]');
  if(placeholder)placeholder.remove();
  messages.appendChild(p);
@@ -126,6 +165,37 @@ makeButton.addEventListener('click',()=>{
  connectToRoom(roomInput.value);
 });
 connectButton.addEventListener('click',()=>connectToRoom(roomInput.value));
+downloadButton.addEventListener('click',()=>{
+ if(!selectedMessage)return;
+ const content='От: '+selectedMessage.dataset.sender+'\nСообщение: '+selectedMessage.dataset.messageText+'\n';
+ const blob=new Blob([content],{type:'text/plain;charset=utf-8'});
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement('a');a.href=url;a.download='soobshchenie.txt';a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);closeMenu();
+});
+deleteButton.addEventListener('click',()=>{
+ if(!selectedMessage)return;
+ const id=selectedMessage.dataset.messageId;
+ const list=roomList('deleted');if(!list.includes(id))list.push(id);saveRoomList('deleted',list);
+ selectedMessage.remove();closeMenu();setStatus('Сообщение скрыто только у тебя.');
+});
+pinButton.addEventListener('click',()=>{
+ if(!selectedMessage)return;
+ const id=selectedMessage.dataset.messageId;let pins=roomList('pins');
+ if(pins.includes(id)){pins=pins.filter(x=>x!==id);selectedMessage.classList.remove('pinned');selectedMessage.title='';}
+ else{pins.push(id);selectedMessage.classList.add('pinned');selectedMessage.title='Закреплено у тебя';}
+ saveRoomList('pins',pins);closeMenu();setStatus('Закрепление изменено только у тебя.');
+});
+banButton.addEventListener('click',()=>{
+ if(!selectedMessage)return;
+ const sender=selectedMessage.dataset.sender;
+ if(!confirm('Скрывать у тебя все сообщения от «'+sender+'»? Это не запретит ему писать в публичную комнату.'))return;
+ const bans=roomList('bans');if(!bans.includes(sender))bans.push(sender);saveRoomList('bans',bans);
+ [...messages.querySelectorAll('p[data-sender]')].filter(p=>p.dataset.sender===sender).forEach(p=>p.remove());
+ closeMenu();setStatus('Сообщения от «'+sender+'» скрыты только на этом устройстве.');
+});
+document.getElementById('closeMessageMenu').addEventListener('click',closeMenu);
+document.addEventListener('pointerdown',event=>{if(menu.classList.contains('open')&&!menu.contains(event.target)&&!messages.contains(event.target))closeMenu()});
 copyButton.addEventListener('click',async()=>{
  if(!activeRoom)return;
  const url=new URL(location.href);url.searchParams.set('room',activeRoom);
