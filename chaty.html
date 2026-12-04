@@ -105,25 +105,28 @@ function addMessage(item){
  messages.appendChild(p);
  messages.scrollTop=messages.scrollHeight;
 }
-makeButton.addEventListener('click',()=>{
- const bytes=new Uint8Array(24);crypto.getRandomValues(bytes);
- roomInput.value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
- setStatus('Код создан. Передай его папе лично.');
-});
-connectButton.addEventListener('click',()=>{
- const room=roomInput.value.trim();
+function connectToRoom(room){
+ room=(room||'').trim();
  if(!validRoom(room)){setStatus('Введи код комнаты или создай новый.');return}
  if(stream)stream.close();
  seenIds.clear();
  messages.innerHTML='<p class="small" data-placeholder="yes">Загружаю историю сообщений…</p>';
  activeRoom=room;
+ try{localStorage.setItem('catChatRoom',room)}catch(e){}
  stream=new EventSource('https://ntfy.sh/'+encodeURIComponent(room)+'/sse?since=all');
  stream.onopen=()=>{setStatus('Подключено. Загружаю сохранённую историю (примерно за 12 часов). Комната публичная.');messageInput.disabled=false;sendButton.disabled=false;copyButton.disabled=false};
  stream.onerror=()=>setStatus('Связь прервалась или подключается заново. Проверь интернет.');
  stream.onmessage=(event)=>{try{addMessage(JSON.parse(event.data))}catch(e){}};
  const url=new URL(location.href);url.searchParams.set('room',room);
  history.replaceState(null,'',url);
+}
+makeButton.addEventListener('click',()=>{
+ const bytes=new Uint8Array(24);crypto.getRandomValues(bytes);
+ roomInput.value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+ setStatus('Код создан. Подключаю комнату…');
+ connectToRoom(roomInput.value);
 });
+connectButton.addEventListener('click',()=>connectToRoom(roomInput.value));
 copyButton.addEventListener('click',async()=>{
  if(!activeRoom)return;
  const url=new URL(location.href);url.searchParams.set('room',activeRoom);
@@ -146,7 +149,10 @@ form.addEventListener('submit',async(event)=>{
 });
 const params=new URLSearchParams(location.search);
 const incoming=params.get('room');
-if(incoming&&validRoom(incoming)){roomInput.value=incoming;setStatus('Получен код комнаты из ссылки. Нажми «Подключиться».')}
+let savedRoom='';
+try{savedRoom=localStorage.getItem('catChatRoom')||''}catch(e){}
+const startupRoom=(incoming&&validRoom(incoming))?incoming:savedRoom;
+if(startupRoom&&validRoom(startupRoom)){roomInput.value=startupRoom;setStatus('Открываю твою комнату…');connectToRoom(startupRoom)}
 })();;
 </script>
 </main>
