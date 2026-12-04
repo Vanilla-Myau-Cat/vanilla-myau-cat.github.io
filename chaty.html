@@ -46,6 +46,9 @@ footer{text-align:center;padding:0 16px 28px;opacity:.7;font-size:13px}
 <h2>💬 Пробный чат на ntfy.sh</h2>
 <div class="notice warn"><b>Только для проверки с папой.</b> Темы ntfy.sh публичные. Любой, кто узнает код комнаты, сможет читать сообщения и писать туда. Не отправляйте здесь личные данные, адреса, пароли или фотографии. Пожалуйста, настройте тест вместе с папой.</div>
 <p>Создай комнату на своём устройстве, а затем передай папе ссылку или код лично. На его устройстве нужно открыть ту же ссылку или ввести тот же код.</p>
+<label for="nickname">Твоё имя в чате</label>
+<input id="nickname" maxlength="24" autocomplete="nickname" placeholder="Например, Капитан Огурчик">
+<p class="small">Имя можно придумать любое. Оно сохранится только на этом устройстве; на другом устройстве его нужно вписать отдельно.</p>
 <label for="room">Код комнаты</label>
 <input id="room" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Нажми «Создать код комнаты»">
 <div class="statusrow">
@@ -54,18 +57,19 @@ footer{text-align:center;padding:0 16px 28px;opacity:.7;font-size:13px}
 <button id="copyLink" type="button" disabled>Скопировать ссылку для папы</button>
 </div>
 <p id="status" class="small" role="status">Пока не подключено.</p>
-<div id="messages" class="chatbox" aria-live="polite"><p class="small">Здесь появятся сообщения из комнаты.</p></div>
+<div id="messages" class="chatbox" aria-live="polite"><p class="small" data-placeholder="yes">Здесь появятся сообщения из комнаты.</p></div>
 <form id="sendForm">
 <label for="message">Сообщение</label>
 <input id="message" maxlength="500" autocomplete="off" placeholder="Напиши короткое тестовое сообщение…" disabled>
 <button id="send" type="submit" disabled>Отправить</button>
 </form>
-<p class="small">Ограничения бесплатного ntfy.sh: сообщения хранятся примерно 12 часов, вложения — 3 часа; вложения до 2 МБ; до 250 сообщений в день. В этой пробной версии отправляются только текстовые сообщения, фотографии не включены.</p>
+<p class="small">История: при подключении загружаются сообщения, которые ntfy ещё хранит (обычно около 12 часов). Каждое сообщение добавляется отдельной строкой, даже если несколько пришли в одну секунду. После окончания срока хранения старые сообщения восстановить нельзя. В этой версии отправляется только текст, фотографии не включены.</p>
 <p class="small"><a href="https://docs.ntfy.sh/publish/" target="_blank" rel="noopener">Документация ntfy.sh</a> · <a href="https://docs.ntfy.sh/privacy/" target="_blank" rel="noopener">Политика хранения и приватности</a></p>
 </section>
 <script>
 (function(){
 const roomInput=document.getElementById('room');
+const nicknameInput=document.getElementById('nickname');
 const makeButton=document.getElementById('makeRoom');
 const connectButton=document.getElementById('connect');
 const copyButton=document.getElementById('copyLink');
@@ -74,34 +78,47 @@ const messages=document.getElementById('messages');
 const form=document.getElementById('sendForm');
 const messageInput=document.getElementById('message');
 const sendButton=document.getElementById('send');
+try{nicknameInput.value=localStorage.getItem('catChatNickname')||''}catch(e){}
+nicknameInput.addEventListener('input',()=>{try{localStorage.setItem('catChatNickname',nicknameInput.value.slice(0,24))}catch(e){}});
 let stream=null, activeRoom='';
+const seenIds=new Set();
 function setStatus(text){status.textContent=text}
 function validRoom(value){return /^[a-f0-9]{32,64}$/i.test(value)}
 function addMessage(item){
  if(!item||item.event!=='message'||typeof item.message!=='string')return;
+ if(item.id&&seenIds.has(item.id))return;
+ if(item.id)seenIds.add(item.id);
+ let payload;
+ try{payload=JSON.parse(item.message)}catch(e){payload={name:'Участник',text:item.message}}
+ if(!payload||typeof payload.text!=='string')return;
  const p=document.createElement('p');
  const time=document.createElement('span');
  time.className='small';
  time.textContent=new Date((item.time||Date.now()/1000)*1000).toLocaleTimeString();
+ const author=document.createElement('strong');
+ author.textContent=(typeof payload.name==='string'&&payload.name.trim()?payload.name.trim():'Участник')+': ';
  const body=document.createElement('span');
- body.textContent=' '+item.message;
- p.append(time,body);
- if(messages.querySelector('.small'))messages.textContent='';
+ body.textContent=payload.text;
+ p.append(time,document.createElement('br'),author,body);
+ const placeholder=messages.querySelector('[data-placeholder="yes"]');
+ if(placeholder)placeholder.remove();
  messages.appendChild(p);
  messages.scrollTop=messages.scrollHeight;
 }
 makeButton.addEventListener('click',()=>{
  const bytes=new Uint8Array(24);crypto.getRandomValues(bytes);
  roomInput.value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
- setStatus('Код создан. Поделись им с папой лично и подключитесь к одной комнате.');
+ setStatus('Код создан. Передай его папе лично.');
 });
 connectButton.addEventListener('click',()=>{
  const room=roomInput.value.trim();
- if(!validRoom(room)){setStatus('Введи код из 32–64 шестнадцатеричных символов или создай новый.');return}
+ if(!validRoom(room)){setStatus('Введи код комнаты или создай новый.');return}
  if(stream)stream.close();
+ seenIds.clear();
+ messages.innerHTML='<p class="small" data-placeholder="yes">Загружаю историю сообщений…</p>';
  activeRoom=room;
  stream=new EventSource('https://ntfy.sh/'+encodeURIComponent(room)+'/sse?since=all');
- stream.onopen=()=>{setStatus('Подключено к комнате. Помни: она публичная.');messageInput.disabled=false;sendButton.disabled=false;copyButton.disabled=false};
+ stream.onopen=()=>{setStatus('Подключено. Загружаю сохранённую историю (примерно за 12 часов). Комната публичная.');messageInput.disabled=false;sendButton.disabled=false;copyButton.disabled=false};
  stream.onerror=()=>setStatus('Связь прервалась или подключается заново. Проверь интернет.');
  stream.onmessage=(event)=>{try{addMessage(JSON.parse(event.data))}catch(e){}};
  const url=new URL(location.href);url.searchParams.set('room',room);
@@ -115,20 +132,22 @@ copyButton.addEventListener('click',async()=>{
 form.addEventListener('submit',async(event)=>{
  event.preventDefault();
  const text=messageInput.value.trim();
+ const nickname=nicknameInput.value.trim().slice(0,24);
  if(!activeRoom||!text)return;
+ if(!nickname){setStatus('Сначала придумай имя для чата.');nicknameInput.focus();return}
  sendButton.disabled=true;
  try{
-  const response=await fetch('https://ntfy.sh/'+encodeURIComponent(activeRoom),{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:text});
+  const response=await fetch('https://ntfy.sh/'+encodeURIComponent(activeRoom),{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:JSON.stringify({name:nickname,text:text})});
   if(!response.ok)throw new Error('send failed');
   messageInput.value='';
-  setStatus('Сообщение отправлено.');
+  setStatus('Сообщение отправлено от имени «'+nickname+'».');
  }catch(e){setStatus('Не получилось отправить. Проверь соединение и попробуй ещё раз.')}
  finally{sendButton.disabled=false}
 });
 const params=new URLSearchParams(location.search);
 const incoming=params.get('room');
 if(incoming&&validRoom(incoming)){roomInput.value=incoming;setStatus('Получен код комнаты из ссылки. Нажми «Подключиться».')}
-})();
+})();;
 </script>
 </main>
 <footer>Кошачьи чаты · новая страница игрового проекта</footer>
