@@ -120,6 +120,47 @@ function refreshDisplayedNames(){
   if(author)author.textContent=shownName(p.dataset.senderId,p.dataset.sender)+': ';
  });
 }
+function escapeRegExp(value){return value.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\function refreshDisplayedNames(){
+ messages.querySelectorAll('p[data-sender]').forEach(p=>{
+  const author=p.querySelector('strong');
+  if(author)author.textContent=shownName(p.dataset.senderId,p.dataset.sender)+': ';
+ });
+}
+function setStatus(text){status.textContent=text}')}
+function renderMessageText(element,text,mentions){
+ element.textContent='';
+ let remaining=String(text||'');
+ const usable=Array.isArray(mentions)?mentions.filter(m=>m&&typeof m.alias==='string'&&m.alias&&typeof m.originalName==='string'&&m.originalName):[];
+ while(usable.length){
+  let best=null,bestIndex=-1,bestLength=0;
+  usable.forEach(m=>{
+   const pattern=new RegExp('(^|[^\\\\p{L}\\\\p{N}_])('+escapeRegExp(m.alias)+')(?=$|[^\\\\p{L}\\\\p{N}_])','iu');
+   const match=pattern.exec(remaining);
+   if(match){const index=match.index+match[1].length;if(bestIndex<0||index<bestIndex){best=m;bestIndex=index;bestLength=match[2].length}}
+  });
+  if(!best)break;
+  element.append(document.createTextNode(remaining.slice(0,bestIndex)));
+  const marked=document.createElement('span');
+  marked.textContent=best.alias+' ('+best.originalName+')';
+  element.append(marked);
+  remaining=remaining.slice(bestIndex+bestLength);
+  usable.splice(usable.indexOf(best),1);
+ }
+ element.append(document.createTextNode(remaining));
+}
+function makeAliasMentions(text){
+ const aliases=getAliases(), mentions=[];
+ Object.keys(aliases).forEach(senderId=>{
+  const alias=aliases[senderId];
+  if(!alias||!String(text).toLocaleLowerCase().includes(alias.toLocaleLowerCase()))return;
+  const known=messages.querySelector('p[data-sender-id="'+senderId+'"]');
+  if(!known)return;
+  const originalName=known.dataset.sender;
+  const pattern=new RegExp('(^|[^\\\\p{L}\\\\p{N}_])('+escapeRegExp(alias)+')(?=$|[^\\\\p{L}\\\\p{N}_])','iu');
+  if(pattern.test(text))mentions.push({senderId,alias,originalName});
+ });
+ return mentions;
+}
 function setStatus(text){status.textContent=text}
 function validRoom(value){return /^[a-f0-9]{32,64}$/i.test(value)}
 function roomList(kind){
@@ -155,7 +196,7 @@ function addMessage(item){
  const author=document.createElement('strong');
  author.textContent=shownName(senderId,sender)+': ';
  const body=document.createElement('span');
- body.textContent=payload.text;
+ renderMessageText(body,payload.text,payload.aliasMentions);
  p.append(time,document.createElement('br'),author,body);
  if(roomList('pins').includes(id)){p.classList.add('pinned');p.title='Закреплено у тебя';}
  let holdStarted=0;
@@ -253,7 +294,7 @@ form.addEventListener('submit',async(event)=>{
  if(!nickname){setStatus('Сначала придумай имя для чата.');nicknameInput.focus();return}
  sendButton.disabled=true;
  try{
-  const response=await fetch('https://ntfy.sh/'+encodeURIComponent(activeRoom),{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:JSON.stringify({name:nickname,senderId:myUserId,text:text})});
+  const response=await fetch('https://ntfy.sh/'+encodeURIComponent(activeRoom),{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:JSON.stringify({name:nickname,senderId:myUserId,text:text,aliasMentions:makeAliasMentions(text)})});
   if(!response.ok)throw new Error('send failed');
   messageInput.value='';
   setStatus('Сообщение отправлено от имени «'+nickname+'».');
