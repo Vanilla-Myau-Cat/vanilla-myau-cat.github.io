@@ -120,11 +120,36 @@ function refreshDisplayedNames(){
   if(author)author.textContent=shownName(p.dataset.senderId,p.dataset.sender)+': ';
  });
 }
-function escapeRegExp(value){return value.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\function refreshDisplayedNames(){
- messages.querySelectorAll('p[data-sender]').forEach(p=>{
-  const author=p.querySelector('strong');
-  if(author)author.textContent=shownName(p.dataset.senderId,p.dataset.sender)+': ';
+function renderMessageText(element,text,mentions){
+ element.textContent='';
+ let remaining=String(text||'');
+ const usable=Array.isArray(mentions)?mentions.filter(m=>m&&typeof m.alias==='string'&&m.alias&&typeof m.originalName==='string'&&m.originalName):[];
+ while(usable.length){
+  let best=null,bestIndex=-1,bestLength=0;
+  usable.forEach(m=>{
+   const index=remaining.toLocaleLowerCase().indexOf(m.alias.toLocaleLowerCase());
+   if(index>=0&&(bestIndex<0||index<bestIndex)){best=m;bestIndex=index;bestLength=m.alias.length}
+  });
+  if(!best)break;
+  element.append(document.createTextNode(remaining.slice(0,bestIndex)));
+  const marked=document.createElement('span');
+  marked.textContent=best.alias+' ('+best.originalName+')';
+  element.append(marked);
+  remaining=remaining.slice(bestIndex+bestLength);
+  usable.splice(usable.indexOf(best),1);
+ }
+ element.append(document.createTextNode(remaining));
+}
+function makeAliasMentions(text){
+ const aliases=getAliases(), mentions=[];
+ Object.keys(aliases).forEach(senderId=>{
+  const alias=aliases[senderId];
+  if(!alias||!String(text).toLocaleLowerCase().includes(alias.toLocaleLowerCase()))return;
+  const known=messages.querySelector('p[data-sender-id="'+senderId+'"]');
+  if(!known)return;
+  mentions.push({senderId,alias,originalName:known.dataset.sender});
  });
+ return mentions;
 }
 function setStatus(text){status.textContent=text}')}
 function renderMessageText(element,text,mentions){
